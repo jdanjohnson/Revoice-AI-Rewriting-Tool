@@ -81,6 +81,8 @@ Revoice's Zo allowlist permits only file reads, directory listing, and the appro
 
 **⌃⇧P** turns selected rough notes into a structured prompt. **⌃⇧A** answers a selected question, or opens a question prompt if nothing is selected. Both can use the configured context and use the same preview; nothing is sent until you choose what to do with the text yourself.
 
+**Plain rewrites (⌃⇧Z)** can also recall short snippets from Goldfish, Coast Local, and a local Zoey export. Each is off by default; see [Rewrite memory setup](docs/TECHNICAL.md#rewrite-memory-setup) to enable sources and create an export. The preview lists only the sources that contributed.
+
 For screenshot support, allow **Screen Recording** for Hammerspoon in macOS System Settings. Screenshots are only taken when you press the reply hotkey or floating button.
 
 ## It actually sounds like *you*

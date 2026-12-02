@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Opt-in rewrite memory**: Plain rewrites can look up short, masked snippets from Goldfish, Coast Local, and a curated Zoey export in parallel. Slow sources are skipped and the preview shows which sources contributed.
 - **One-line install + `revoice --update`**: `curl -fsSL …/install.sh | bash` clones the source into `~/.revoice/src` and installs from there; `revoice --update` runs `git pull --ff-only` on whatever checkout the installer last ran from (recorded in `~/.revoice/src-path`) and re-runs `install.sh`. `REVOICE_REPO=<url>` installs from a fork.
 - **Ambiguity flags in the preview**: when a draft could materially be read two ways, the model appends a `FLAGS:` line; the CLI strips it from the rewrite (also while streaming) and reports `flag:` lines on stderr, and the preview shows them as ⚑ chips so you catch them before pasting. Flags are stored with the history entry.
 - **Menu-bar backend picker + Run doctor**: ✍️ → *Backend* switches between Auto / Claude / Codex / OpenAI / Kimi / Ollama by rewriting `REWRITE_BACKEND` in `~/.revoice/env` (other lines untouched, every old assignment replaced), and ✍️ → *Run doctor* shows the `revoice --doctor` report in a dialog — no terminal needed.
