@@ -75,6 +75,12 @@ import fs from "node:fs";
 fs.appendFileSync(process.env.BRIDGE_LOG, JSON.stringify({ provider: "coast", argv: process.argv.slice(2) }) + "\\n");
 if (process.env.COAST_INVALID === "yes") {
   process.stdout.write("not JSON");
+} else if (process.env.COAST_LATE_MATCH === "yes") {
+  process.stdout.write(JSON.stringify([
+    { ocr_text: "opening " + "harbors ".repeat(55) + "private@left.test " + "l ".repeat(95) +
+      "Harbor" + " r".repeat(95) + " private@right.test " + "audit ".repeat(80) },
+    { ocr_text: "Fallback " + "z ".repeat(220) },
+  ]));
 } else {
   process.stdout.write(JSON.stringify([
     { title: "DO NOT INCLUDE COAST TITLE", ocr_text: "Coast harbor audit has coast@memory.test " + "x ".repeat(177) + "private@long.test BEYOND OCR CAP" },
@@ -422,6 +428,11 @@ const emptyHome = (includeLocal = false) => {
     result.code === 0 && prompt().endsWith(first + "\n\nharbor [[EMAIL_1]]\n\n" +
       "Placeholders like [[PERSON_1]] stand for real values; copy them exactly where needed and never guess what they are."),
     prompt());
+
+  result = invoke({ ...configured, REVOICE_REWRITE_COAST: "on", COAST_LATE_MATCH: "yes" }, "audit harbor");
+  eq("Coast centers on the earliest whole query term and falls back to the opening without a match",
+    [result.code, result.err.trim(), prompt().split("### Coast memory\n")[1]], [0, "context:coast\nvia:codex",
+      "l ".repeat(95) + "Harbor" + " r".repeat(95) + "\n\nFallback " + "z ".repeat(196).trimEnd()]);
 }
 
 // Prompt and ask modes carry their briefs and history mode; conflicting flags reject.

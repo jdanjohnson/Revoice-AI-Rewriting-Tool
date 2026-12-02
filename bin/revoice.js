@@ -1081,6 +1081,19 @@ function memorySnippets(values) {
     .filter(Boolean))].slice(0, 2);
 }
 
+function coastExcerpt(text, terms) {
+  if (typeof text !== "string") return "";
+  const normalized = text.trim().replace(/\s+/g, " ");
+  if (normalized.length <= MEMORY_SNIPPET_CHARS) return normalized;
+  for (const match of normalized.matchAll(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu)) {
+    if (!terms.has(match[0].toLowerCase())) continue;
+    const centered = match.index - Math.floor((MEMORY_SNIPPET_CHARS - match[0].length) / 2);
+    const start = Math.max(0, Math.min(centered, normalized.length - MEMORY_SNIPPET_CHARS));
+    return memoryExcerpt(normalized, start);
+  }
+  return memoryExcerpt(normalized);
+}
+
 async function searchCoast(terms, signal) {
   const query = terms.map((term) => `"${term}"`).join(" OR ");
   const stdout = await new Promise((resolve, reject) => {
@@ -1091,7 +1104,8 @@ async function searchCoast(terms, signal) {
   if (stdout.trim() === "No results found.") return [];
   const captures = JSON.parse(stdout);
   if (!Array.isArray(captures)) throw new Error("invalid Coast response");
-  return captures.slice(0, 3).map((capture) => capture?.ocr_text);
+  const searchTerms = new Set(terms);
+  return captures.slice(0, 3).map((capture) => coastExcerpt(capture?.ocr_text, searchTerms));
 }
 
 function exportTexts(value) {
