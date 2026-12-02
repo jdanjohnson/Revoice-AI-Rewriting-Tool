@@ -1063,8 +1063,12 @@ async function searchGoldfish(query, signal) {
   }
 }
 
+function normalizeMemoryText(text) {
+  return text.normalize("NFC").toLowerCase();
+}
+
 function memoryWords(text) {
-  return text.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [];
+  return normalizeMemoryText(text).match(/[\p{L}\p{N}]{2,}/gu) || [];
 }
 
 function memoryExcerpt(text, start = 0, limit = MEMORY_SNIPPET_CHARS) {
@@ -1086,7 +1090,7 @@ function coastExcerpt(text, terms) {
   const normalized = text.trim().replace(/\s+/g, " ");
   if (normalized.length <= MEMORY_SNIPPET_CHARS) return normalized;
   for (const match of normalized.matchAll(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu)) {
-    if (!terms.has(match[0].toLowerCase())) continue;
+    if (!terms.has(normalizeMemoryText(match[0]))) continue;
     const centered = match.index - Math.floor((MEMORY_SNIPPET_CHARS - match[0].length) / 2);
     const start = Math.max(0, Math.min(centered, normalized.length - MEMORY_SNIPPET_CHARS));
     return memoryExcerpt(normalized, start);

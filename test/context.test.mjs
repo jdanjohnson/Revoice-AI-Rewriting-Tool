@@ -433,6 +433,16 @@ const emptyHome = (includeLocal = false) => {
   eq("Coast centers on the earliest whole query term and falls back to the opening without a match",
     [result.code, result.err.trim(), prompt().split("### Coast memory\n")[1]], [0, "context:coast\nvia:codex",
       "l ".repeat(95) + "Harbor" + " r".repeat(95) + "\n\nFallback " + "z ".repeat(196).trimEnd()]);
+
+  const unicodeDir = path.join(T, "zoey-unicode");
+  fs.mkdirSync(unicodeDir);
+  const unicodeNotes = "cafe\u0301 notes from Tuesday.\nrésumé edits from Wednesday.";
+  fs.writeFileSync(path.join(unicodeDir, "notes.md"), "cafe and resume (no accents).\n" + unicodeNotes);
+  result = invoke({ ...configured, REVOICE_REWRITE_ZOEY: "on", REVOICE_ZOEY_EXPORT_DIR: unicodeDir },
+    "café re\u0301sume\u0301");
+  eq("Zoey matches composed and decomposed accents in either direction without changing excerpts",
+    [result.code, result.err.trim(), prompt().split("### Zoey export\n")[1]],
+    [0, "context:zoey-index\nvia:codex", unicodeNotes.replace("\n", "\n\n")]);
 }
 
 // Prompt and ask modes carry their briefs and history mode; conflicting flags reject.
