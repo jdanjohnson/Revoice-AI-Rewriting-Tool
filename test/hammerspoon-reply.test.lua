@@ -247,6 +247,15 @@ S.tasks[1].done(0, "Draft.", "context:about-me\ncontext:calendar\n")
 for _, fn in ipairs(S.deferred) do fn() end
 check("context source tags become muted preview metadata",
   S.html and S.html:find("used: about-me · calendar", 1, true) ~= nil, S.html)
+check("ordinary preview doesn't mention a Codex timeout", S.html and not S.html:find("Codex timed out", 1, true), S.html)
+
+reset(); S.selection = "draft"; S.hotkeys["z"]()
+S.tasks[1].stream(nil, "", "fallback:codex-")
+S.tasks[1].done(0, "Draft.", "timeout\nvia:claude\n")
+for _, fn in ipairs(S.deferred) do fn() end
+check("timeout fallback preview explains the switch without affecting rewrite text",
+  S.html and S.html:find("rewrite ready · casual · claude (Codex timed out)", 1, true)
+    and S.html:find('<div class="body">Draft.</div>', 1, true), S.html)
 
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

@@ -74,9 +74,14 @@ const OLLAMA_PROMPT = process.env.OLLAMA_PROMPT === "full" ? "full" : "compact";
 const parsedNumCtx = Number(process.env.OLLAMA_NUM_CTX);
 const OLLAMA_NUM_CTX =
   Number.isFinite(parsedNumCtx) && parsedNumCtx > 0 ? parsedNumCtx : 8192;
-const parsedTimeout = Number(process.env.REWRITE_TIMEOUT_MS);
-const REWRITE_TIMEOUT_MS =
-  Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : 25000;
+function configuredTimeout(name) {
+  const ms = Number(process.env[name]);
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
+}
+const configuredRewriteTimeout = configuredTimeout("REWRITE_TIMEOUT_MS");
+const REWRITE_TIMEOUT_MS = configuredRewriteTimeout ?? 25000;
+const CODEX_TIMEOUT_MS = configuredTimeout("CODEX_TIMEOUT_MS");
+const CODEX_ONLY_TIMEOUT_MS = CODEX_TIMEOUT_MS ?? configuredRewriteTimeout ?? 60000;
 const ZO_TOKEN = process.env.REVOICE_ZO_TOKEN || process.env.ZO_API_TOKEN || "";
 const ZO_URL = process.env.REVOICE_ZO_URL || "https://api.zo.computer/mcp";
 const CONTEXT_DIR = path.join(CONFIG_DIR, "context");
@@ -1567,7 +1572,7 @@ function rewriteWithCodex(text, instruction, ms, task) {
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
       cleanup();
-      reject(new Error(`codex timed out after ${ms}ms`));
+      reject(Object.assign(new Error(`codex timed out after ${ms}ms`), { code: "CODEX_TIMEOUT" }));
     }, ms);
     timer.unref();
     child.stdout.on("data", (d) => (out += d));
@@ -1874,7 +1879,7 @@ function withTimeout(promise, ms, label, onTimeout) {
 }
 
 function doctorLines() {
-  const { chain } = resolveChain(process.env.REWRITE_BACKEND);
+  const { chain, explicit } = resolveChain(process.env.REWRITE_BACKEND);
   const codex = findCodex();
   const claude = findClaude();
   return {
@@ -1883,6 +1888,9 @@ function doctorLines() {
     lines: [
       `backend chain: ${chain.join(" → ")}  (REWRITE_BACKEND=${process.env.REWRITE_BACKEND || "<unset>"})`,
       `codex:  ${codex ? `${codex}  (model ${CODEX_MODEL})` : "NOT FOUND — npm i -g @openai/codex, or set CODEX_BIN in ~/.revoice/env"}`,
+      `codex timeout: ${explicit && chain[0] === "codex"
+        ? `${CODEX_ONLY_TIMEOUT_MS}ms (Codex only)`
+        : `${Math.min(CODEX_TIMEOUT_MS ?? Infinity, Math.max(REWRITE_TIMEOUT_MS, 10000))}ms max (fallback chain)`}`,
       `claude: ${claude || "NOT FOUND — npm i -g @anthropic-ai/claude-code, or set CLAUDE_BIN in ~/.revoice/env"}`,
       `openai: ${OPENAI_API_KEY ? `key set  (${OPENAI_API_URL}, model ${OPENAI_MODEL}, effort ${OPENAI_REASONING_EFFORT})` : "no OPENAI_API_KEY (optional: paid API, faster than codex)"}`,
       `kimi:   ${process.env.KIMI_API_KEY ? `key set  (${KIMI_API_URL}, model ${KIMI_MODEL})` : "no KIMI_API_KEY"}`,
@@ -2059,10 +2067,7 @@ async function main() {
     process.stdout.write(unmaskOutput(rest), () => process.exit(0));
   };
   const remaining = (min) => Math.max(deadline - Date.now(), min);
-  const cliBudget = (envName) => {
-    const parsed = Number(process.env[envName]);
-    return Math.min(remaining(10000), Number.isFinite(parsed) && parsed > 0 ? parsed : Infinity);
-  };
+  const cliBudget = (ms) => Math.min(remaining(10000), ms ?? Infinity);
 
   const spec = args.backend !== null ? args.backend : process.env.REWRITE_BACKEND;
   const { chain, explicit } = resolveChain(spec);
@@ -2081,13 +2086,14 @@ async function main() {
     return withTimeout(rewriteWithChatCompletions(p, text, args.instruction, onChunk, task, ac.signal), remaining(10000), p.name, () => ac.abort());
   };
   const runners = {
-    claude: () => rewriteWithClaude(text, args.instruction, cliBudget("CLAUDE_TIMEOUT_MS"), task),
-    codex: () => rewriteWithCodex(text, args.instruction, cliBudget("CODEX_TIMEOUT_MS"), task),
+    claude: () => rewriteWithClaude(text, args.instruction, cliBudget(configuredTimeout("CLAUDE_TIMEOUT_MS")), task),
+    codex: () => rewriteWithCodex(text, args.instruction, explicit ? CODEX_ONLY_TIMEOUT_MS : cliBudget(CODEX_TIMEOUT_MS), task),
     openai: () => chatApi(OPENAI_PROVIDER),
     kimi: () => chatApi(KIMI_PROVIDER),
     ollama: () => withTimeout(rewriteWithOllama(text, args.instruction, task), remaining(10000), "Ollama"),
   };
 
+  let codexTimedOut = false;
   for (const backend of chain) {
     // API backends only join an automatic chain when their key is configured.
     if (backend === "openai" && !OPENAI_API_KEY && !explicit) continue;
@@ -2096,9 +2102,12 @@ async function main() {
       console.error(`revoice: ${errors.join("; ")} — falling back to local Ollama (${OLLAMA_MODEL})`);
     resetStream();
     try {
-      emit(await runners[backend](), backend);
+      const result = await runners[backend]();
+      if (codexTimedOut) console.error("fallback:codex-timeout");
+      emit(result, backend);
       return;
     } catch (e) {
+      if (backend === "codex" && e.code === "CODEX_TIMEOUT") codexTimedOut = true;
       errors.push(`${backend}: ${e.message}`);
       // once partial output has been streamed, falling back would corrupt stdout
       if (explicit || streamedChars > 0) {
