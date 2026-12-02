@@ -92,6 +92,35 @@ If `GOLDFISH_MCP` points to an existing executable (or the default Goldfish app 
 
 Assembled context is capped at 12,000 characters by trimming Goldfish, contacts, Zoey, and about-me in that order; notes and availability are retained. `REVOICE_CONTEXT=off` disables local and remote context gathering. `revoice --sync-context` explicitly refreshes the Zoey cache; `revoice --context-status` reports local file sizes/ages and Zo, calendar, and Goldfish configuration. `--doctor` appends the same context status lines.
 
+### Rewrite memory setup
+
+Ordinary rewrites still use `about-me.md` and `notes.md`. The following optional sources for plain rewrites are independently **off by default**. To enable only the sources you want, add their settings to `~/.revoice/env`:
+
+```sh
+REVOICE_REWRITE_GOLDFISH=on
+REVOICE_REWRITE_COAST=on
+REVOICE_REWRITE_ZOEY=on
+```
+
+- **Goldfish** uses the bundled local MCP server at `/Applications/Goldfish.app/Contents/MacOS/goldfish-mcp`, or the executable specified by `GOLDFISH_MCP`. Revoice prefers a search or recall tool annotated as read-only and excludes known write or destructive tools.
+- **Coast Local** needs the app running and its CLI installed. Revoice uses `~/.local/bin/coast` if present, otherwise `coast` on PATH. Use `COAST_BIN=/absolute/path/to/coast` to override it. It calls `coast --json query fts <search terms> --limit 3` and reads only `ocr_text`, never screenshots, titles, or URLs.
+- **Zoey** reads an approved local export. It does not call Zo, clone a repository, or run Zo shell commands. The `zoey-index` checkout's `index/snapshot.json` is a configuration snapshot, not a full memory export; don't copy it wholesale.
+
+To **create a Zoey export**, download or copy only the Zoey notes or synthesis Markdown you want Revoice to use, review them for sensitive content, and put those copies in the default export folder:
+
+```sh
+mkdir -p -m 700 ~/.revoice/context/zoey-export
+cp /path/to/reviewed-zoey-notes.md ~/.revoice/context/zoey-export/
+```
+
+You can also create a `notes.json` there, for example `{"notes":[{"text":"For the Harbor project, use the phrase pilot review."}]}`. JSON notes can be strings or objects with a `text`, `content`, or `body` string. Put `.md` and `.json` files directly in the folder (up to 128 directory entries, 64 KiB per file); use `REVOICE_ZOEY_EXPORT_DIR=/absolute/path/to/export` for a different location. Revoice ranks matching Zoey excerpts by distinct keyword matches and ignores unreadable or malformed files.
+
+Revoice searches enabled sources in parallel using keywords from the selection. It gives retrieval **1.2 seconds total** and includes at most two 400-character excerpts per source. An unavailable or slow source is skipped; only contributing sources appear in the preview. Run `revoice --context-status` or `revoice --doctor` to check switches. Set individual values to `off` or use `REVOICE_CONTEXT=off` to disable all context.
+
+Retrieval is local, but **the selected rewrite backend receives the included snippets**. Revoice masks detected identifiers before sending the prompt; masking is not a guarantee that all sensitive material is removed. Use a local backend if the draft and retrieved snippets must stay on your Mac.
+
+### Reply screenshots
+
 How each backend receives the screenshot:
 
 | Backend | Image transport |
