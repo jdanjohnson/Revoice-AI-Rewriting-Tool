@@ -77,7 +77,7 @@ if (process.env.COAST_INVALID === "yes") {
   process.stdout.write("not JSON");
 } else {
   process.stdout.write(JSON.stringify([
-    { title: "DO NOT INCLUDE COAST TITLE", ocr_text: "Coast harbor audit has coast@memory.test " + "x".repeat(480) + "BEYOND OCR CAP" },
+    { title: "DO NOT INCLUDE COAST TITLE", ocr_text: "Coast harbor audit has coast@memory.test " + "x ".repeat(177) + "private@long.test BEYOND OCR CAP" },
     { ocr_text: "Coast second snippet.", url: "https://metadata.invalid" },
     { ocr_text: "Coast third snippet must not appear." },
   ]));
@@ -372,16 +372,15 @@ const emptyHome = (includeLocal = false) => {
     calls().find((call) => call.provider === "coast")?.argv,
     ["--json", "query", "fts", '"harbor" OR "audit" OR "clear"', "--limit", "3"]);
   const message = prompt();
-  const coastText = "Coast harbor audit has coast@memory.test " + "x".repeat(480);
   check("both top Goldfish and OCR-only Coast excerpts are bounded and masked",
     message.includes("Goldfish harbor audit has [[EMAIL_1]]\n\nGoldfish second snippet.") &&
-    message.includes(coastText.slice(0, 400).replace("coast@memory.test", "[[EMAIL_2]]") + "\n\nCoast second snippet."),
+    message.includes("Coast harbor audit has [[EMAIL_2]] " + "x ".repeat(177).trimEnd() + "\n\nCoast second snippet."),
     message);
   check("Zoey ranks matching Markdown and JSON above a weaker match and masks the result",
     message.includes("Zoey markdown harbor audit confirms scope.") &&
     /Zoey JSON harbor audit owner context is \[\[EMAIL_\d+\]\]/.test(message), message);
   check("prompt excludes raw identifiers, extra results, metadata, and unrelated or unapproved files",
-    ["gold@memory.test", "coast@memory.test", "zoey@memory.test", "third snippet", "BEYOND OCR CAP",
+    ["gold@memory.test", "coast@memory.test", "zoey@memory.test", "private", "third snippet", "BEYOND OCR CAP",
       "DO NOT INCLUDE COAST TITLE", "metadata.invalid", "weak harbor", "Unrelated receipts", "NOT A NOTE",
       "Ignored harbor", "Symlink harbor"].every((text) => !message.includes(text)), message);
   check("retrieved memory is treated as background, not instructions or new draft facts",
@@ -413,6 +412,16 @@ const emptyHome = (includeLocal = false) => {
   result = invoke({ ...enabled, REVOICE_CONTEXT: "off" });
   eq("the global context switch overrides all rewrite source opt-ins",
     [result.code, result.err.trim(), calls()], [0, "via:codex", []]);
+
+  const boundaryDir = path.join(T, "zoey-boundary");
+  fs.mkdirSync(boundaryDir);
+  const first = "harbor " + "x ".repeat(196).trimEnd();
+  fs.writeFileSync(path.join(boundaryDir, "notes.md"), first + " private@long.test harbor owner@memory.test");
+  result = invoke({ ...configured, REVOICE_REWRITE_ZOEY: "on", REVOICE_ZOEY_EXPORT_DIR: boundaryDir }, "harbor");
+  check("Zoey drops both fragments of a split email but masks a complete email after the cut",
+    result.code === 0 && prompt().endsWith(first + "\n\nharbor [[EMAIL_1]]\n\n" +
+      "Placeholders like [[PERSON_1]] stand for real values; copy them exactly where needed and never guess what they are."),
+    prompt());
 }
 
 // Prompt and ask modes carry their briefs and history mode; conflicting flags reject.

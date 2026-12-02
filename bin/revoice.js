@@ -1050,7 +1050,8 @@ async function searchGoldfish(query, signal) {
         const { tool, key } = selected;
         const result = await request("tools/call", { name: tool.name, arguments: { [key]: query } });
         if (signal && result?.isError) throw new Error("Goldfish search failed");
-        return parseGoldfishText(result).slice(0, 3000);
+        const text = parseGoldfishText(result);
+        return signal ? memoryExcerpt(text, 0, 3000) : text.slice(0, 3000);
       })(),
       timeout,
     ]);
@@ -1066,9 +1067,17 @@ function memoryWords(text) {
   return text.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [];
 }
 
+function memoryExcerpt(text, start = 0, limit = MEMORY_SNIPPET_CHARS) {
+  const end = start + limit;
+  let excerpt = text.slice(start, end);
+  if (start > 0 && /\S/.test(text[start - 1])) excerpt = excerpt.replace(/^\S+/, "");
+  if (end < text.length && /\S/.test(text[end])) excerpt = excerpt.replace(/\S+$/, "");
+  return excerpt.trim();
+}
+
 function memorySnippets(values) {
   return [...new Set(values.filter((value) => typeof value === "string")
-    .map((value) => value.trim().replace(/\s+/g, " ").slice(0, MEMORY_SNIPPET_CHARS))
+    .map((value) => memoryExcerpt(value.trim().replace(/\s+/g, " ")))
     .filter(Boolean))].slice(0, 2);
 }
 
@@ -1105,10 +1114,13 @@ async function searchZoeyExport(terms, signal) {
       const raw = await fs.promises.readFile(file, { encoding: "utf8", signal });
       const texts = /\.json$/i.test(entry.name) ? exportTexts(JSON.parse(raw)) : [raw];
       for (const text of texts) {
-        for (const snippet of text.match(/[^\r\n]{1,400}/gu) || []) {
-          const words = new Set(memoryWords(snippet));
-          const matches = terms.filter((term) => words.has(term)).length;
-          if (matches) best.set(snippet.trim().replace(/\s+/g, " "), matches);
+        for (const line of text.match(/[^\r\n]+/g) || []) {
+          for (let start = 0; start < line.length; start += MEMORY_SNIPPET_CHARS) {
+            const snippet = memoryExcerpt(line, start);
+            const words = new Set(memoryWords(snippet));
+            const matches = terms.filter((term) => words.has(term)).length;
+            if (matches) best.set(snippet.replace(/\s+/g, " "), matches);
+          }
         }
       }
     } catch {
