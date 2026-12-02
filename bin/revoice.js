@@ -1073,9 +1073,14 @@ function memoryWords(text) {
 
 function isMemoryBoundary(text, index) {
   if (index <= 0 || index >= text.length) return true;
-  const separates = (char) => /[\s\p{P}]/u.test(char) && !/[-_.'’@()/\\#]/u.test(char);
-  return separates(text[index - 1]) || separates(text[index]) ||
-    (text[index] === "." && (index + 1 === text.length || /\s/u.test(text[index + 1])));
+  const separates = (at) => {
+    const char = text[at];
+    if (/\s/u.test(char)) return true;
+    if (char === ".") return at + 1 === text.length || /\s/u.test(text[at + 1]);
+    return /\p{P}/u.test(char) && !/[-_'’@()/\\#]/u.test(char) &&
+      !/^[\p{L}\p{N}\p{M}]/u.test(text.slice(at + 1, at + 3));
+  };
+  return separates(index - 1) || separates(index);
 }
 
 function memoryExcerpt(text, start = 0, limit = MEMORY_SNIPPET_CHARS) {
