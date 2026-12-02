@@ -148,6 +148,8 @@ May also live in `~/.revoice/env` (quote values that contain ` #`). Real environ
 
 ## Troubleshooting
 
+**Rewrite failed: Codex timed out.** When Codex is the only selected backend, Revoice gives it 60 seconds by default. Set `CODEX_TIMEOUT_MS=75000` in `~/.revoice/env` for a longer attempt, or lower it if you prefer to fail sooner. If you set only `REWRITE_TIMEOUT_MS`, that value applies instead. Run `revoice --doctor` to see the configured budget. Codex-only mode never switches providers; to permit fallback, set a chain such as `REWRITE_BACKEND=codex,claude` or `REWRITE_BACKEND=codex,ollama`. In a chain, the Codex timeout can shorten but not extend the chain's available budget (normally up to 25 seconds, with the existing 10-second attempt allowance once the shared budget runs low). If a fallback succeeds, the preview identifies the backend and notes that Codex timed out.
+
 **HUD says `ollama` (or the wrong backend) but the terminal works.** The hotkeys run the same CLI, but under Hammerspoon's environment. Run `revoice --doctor` in Terminal: it prints the effective chain, where `codex`/`claude` were found, and the `PATH` in use. The same report is one click away as ✍️ menu → **Run doctor**, and ✍️ → **Backend** switches `REWRITE_BACKEND` in `~/.revoice/env` without opening a terminal (Auto removes the line; other lines in the file are left alone). Then Hammerspoon menu → Reload Config (the module caches your login-shell `PATH` at load). If the binaries live somewhere unusual, set `CODEX_BIN=/full/path/to/codex` / `CLAUDE_BIN=...` in `~/.revoice/env`. If `~/.revoice/env` has several `REWRITE_BACKEND=` lines, the last one wins.
 
 ## Limitations

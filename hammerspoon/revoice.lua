@@ -379,6 +379,7 @@ local function previewShow(result, ctx)
     or "rewrite ready"
   if ctx.style and ctx.style ~= "" then title = title .. " · " .. ctx.style end
   if ctx.via then title = title .. " · " .. ctx.via end
+  if ctx.codexTimedOut then title = title .. " (Codex timed out)" end
   preview.wv = hs.webview.new({
     x = screen.x + (screen.w - w) / 2,
     y = screen.y + screen.h * 0.12,
@@ -553,6 +554,7 @@ doRewrite = function(sel, oldClipboard, instruction, style, targetWindow, extra)
           instruction = instruction,
           style = style,
           via = via,
+          codexTimedOut = collectedErr:match("fallback:codex%-timeout[\r\n]") ~= nil,
           targetWindow = targetWindow,
           extra = extra,
         })

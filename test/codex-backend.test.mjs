@@ -45,6 +45,7 @@ const outFile = oi >= 0 ? argv[oi + 1] : null;
 const prompt = argv[argv.length - 1];
 const draft = prompt.split("output only the rewritten draft):\\n")[1];
 if (mode === "ok") {
+  if (process.env.FAKE_CODEX_DELAY_MS) await new Promise((resolve) => setTimeout(resolve, Number(process.env.FAKE_CODEX_DELAY_MS)));
   process.stdout.write("OpenAI Codex v0.153.4\\n--------\\nworkdir: /tmp\\nmodel: gpt-6-astra\\n"); // progress noise
   fs.writeFileSync(outFile, "CODEX: " + draft + "\\n");
   process.exit(0);
@@ -279,11 +280,25 @@ const fellBack = (r) => /^revoice: .* — falling back to local Ollama \(llama3\
   const r = run(DRAFT, [], { REWRITE_BACKEND: "codex,ollama", FAKE_CODEX_MODE: "hang", CODEX_TIMEOUT_MS: "1500" });
   const dt = Date.now() - t0;
   eq("timeout: falls to ollama", [r.code, lastErr(r), fellBack(r)], [0, "via:ollama", true]);
+  eq("timeout fallback: preview marker stays off stdout", [r.out, r.err.split("\n").includes("fallback:codex-timeout")], [OLLAMA_OUT, true]);
   check("timeout: took ~1.5s (not 25s)", dt > 1400 && dt < 6000, `${dt}ms`);
   const outFile = codexArgv()[8];
   check("timeout: temp output file removed", !fs.existsSync(outFile), outFile);
   const r2 = run(DRAFT, ["--backend", "codex"], { FAKE_CODEX_MODE: "hang", CODEX_TIMEOUT_MS: "1200" });
   eq("timeout explicit: error message", [r2.code, r2.err.trim()], [1, "codex: codex timed out after 1200ms"]);
+  eq("timeout explicit: no partial output or fallback", [r2.out, claudeCalls(), ollamaCalls(), kimiCalls()], ["", 0, 0, 0]);
+}
+
+{
+  const r = run(DRAFT, ["--backend", "codex"], {
+    FAKE_CODEX_DELAY_MS: "10400", REWRITE_TIMEOUT_MS: "1000", CODEX_TIMEOUT_MS: "20000",
+  });
+  eq("Codex only: longer per-backend timeout lets a slow rewrite finish", [r.code, r.out, r.err.trim()], [0, "CODEX: " + DRAFT, "via:codex"]);
+  const r2 = run(DRAFT, [], { REWRITE_BACKEND: "codex", FAKE_CODEX_MODE: "hang", REWRITE_TIMEOUT_MS: "600", CODEX_TIMEOUT_MS: "invalid" });
+  eq("Codex only: an invalid override uses the configured rewrite timeout without a floor", [r2.code, r2.out, r2.err.trim()], [1, "", "codex: codex timed out after 600ms"]);
+  const doctor = (env) => run("", ["--doctor"], env).out.split("\n").find((line) => line.startsWith("codex timeout:"));
+  eq("doctor: default Codex-only budget", doctor({ REWRITE_BACKEND: "codex" }), "codex timeout: 60000ms (Codex only)");
+  eq("doctor: chain keeps shared cap", doctor({ REWRITE_BACKEND: "codex,claude", CODEX_TIMEOUT_MS: "60000" }), "codex timeout: 25000ms max (fallback chain)");
 }
 
 // 16. help lists codex
