@@ -429,6 +429,16 @@ const emptyHome = (includeLocal = false) => {
       "Placeholders like [[PERSON_1]] stand for real values; copy them exactly where needed and never guess what they are."),
     prompt());
 
+  const beforeComma = "x ".repeat(197) + "harbor";
+  const beforePeriod = "y ".repeat(197) + "harbor";
+  const beforeEmailDot = "z ".repeat(195) + "harbor@xyz";
+  fs.writeFileSync(path.join(boundaryDir, "notes.md"),
+    beforeEmailDot + ".test\n" + beforeComma + ",follow-up\n" + beforePeriod + ".");
+  result = invoke({ ...configured, REVOICE_REWRITE_ZOEY: "on", REVOICE_ZOEY_EXPORT_DIR: boundaryDir }, "harbor");
+  eq("Zoey keeps a keyword before sentence punctuation without exposing a partial email",
+    [result.code, result.err.trim(), prompt().split("### Zoey export\n")[1]],
+    [0, "context:zoey-index\nvia:codex", beforeComma + "\n\n" + beforePeriod]);
+
   result = invoke({ ...configured, REVOICE_REWRITE_COAST: "on", COAST_LATE_MATCH: "yes" }, "audit harbor");
   eq("Coast centers on the earliest whole query term and falls back to the opening without a match",
     [result.code, result.err.trim(), prompt().split("### Coast memory\n")[1]], [0, "context:coast\nvia:codex",

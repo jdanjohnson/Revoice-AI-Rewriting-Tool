@@ -1071,11 +1071,18 @@ function memoryWords(text) {
   return normalizeMemoryText(text).match(/[\p{L}\p{N}]{2,}/gu) || [];
 }
 
+function isMemoryBoundary(text, index) {
+  if (index <= 0 || index >= text.length) return true;
+  const separates = (char) => /[\s\p{P}]/u.test(char) && !/[-_.'’@()/\\#]/u.test(char);
+  return separates(text[index - 1]) || separates(text[index]) ||
+    (text[index] === "." && (index + 1 === text.length || /\s/u.test(text[index + 1])));
+}
+
 function memoryExcerpt(text, start = 0, limit = MEMORY_SNIPPET_CHARS) {
   const end = start + limit;
   let excerpt = text.slice(start, end);
-  if (start > 0 && /\S/.test(text[start - 1])) excerpt = excerpt.replace(/^\S+/, "");
-  if (end < text.length && /\S/.test(text[end])) excerpt = excerpt.replace(/\S+$/, "");
+  if (!isMemoryBoundary(text, start)) excerpt = excerpt.replace(/^\S+/, "");
+  if (!isMemoryBoundary(text, end)) excerpt = excerpt.replace(/\S+$/, "");
   return excerpt.trim();
 }
 
