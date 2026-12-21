@@ -250,6 +250,12 @@ check("context source tags become muted preview metadata",
 check("ordinary preview doesn't mention a Codex timeout", S.html and not S.html:find("Codex timed out", 1, true), S.html)
 
 reset(); S.selection = "draft"; S.hotkeys["z"]()
+S.tasks[1].done(0, "Draft.", "context:goldfish\ncontext:coast\ncontext:zoey-index\nvia:codex\n")
+for _, fn in ipairs(S.deferred) do fn() end
+check("plain rewrite preview attributes all three memory sources",
+  S.html and S.html:find("used: goldfish · coast · zoey-index", 1, true) ~= nil, S.html)
+
+reset(); S.selection = "draft"; S.hotkeys["z"]()
 S.tasks[1].stream(nil, "", "fallback:codex-")
 S.tasks[1].done(0, "Draft.", "timeout\nvia:claude\n")
 for _, fn in ipairs(S.deferred) do fn() end
