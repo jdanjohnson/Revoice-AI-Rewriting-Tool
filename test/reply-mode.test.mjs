@@ -149,7 +149,7 @@ const stripOut = (a) => a.slice(0, 8).concat(a.slice(9));
   eq("codex reply: exactly one codex call, nothing else", calls(), [1, 0, 0, 0]);
   eq("codex reply: argv = fixed flags, model/effort, --image=<abs path>, prompt last",
     stripOut(codexArgv()[0]),
-    [...CODEX_FIXED, "--model", "gpt-6-astra", "-c", 'model_reasoning_effort="low"', "-c", "mcp_servers={}", `--image=${PNG}`,
+    [...CODEX_FIXED, "--model", "gpt-6-astra", "-c", 'model_reasoning_effort="low"', `--image=${PNG}`,
      SYS + "\n\n" + brief({ notes: NOTES, ctx: CTX, img: true })]);
 }
 // ---- 2. two images (one with a space in its path, relative) ----------------------
@@ -201,9 +201,9 @@ const stripOut = (a) => a.slice(0, 8).concat(a.slice(9));
 {
   const r = run(NOTES, ["--backend", "codex"]);
   eq("plain rewrite: exit 0", r.code, 0);
-  eq("plain rewrite: MCP disabled, no --image, draft block",
+  eq("plain rewrite: no MCP overrides on fresh config, no --image, draft block",
     stripOut(codexArgv()[0]),
-    [...CODEX_FIXED, "--model", "gpt-6-astra", "-c", 'model_reasoning_effort="low"', "-c", "mcp_servers={}",
+    [...CODEX_FIXED, "--model", "gpt-6-astra", "-c", 'model_reasoning_effort="low"',
      SYS + "\n\nDRAFT TO REWRITE (re-voice this exact draft; output only the rewritten draft):\n" + MASKED_NOTES +
        "\n\n" + MASK_INSTRUCTION]);
 }

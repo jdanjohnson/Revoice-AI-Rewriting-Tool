@@ -1707,6 +1707,30 @@ function findCodex() {
   return null;
 }
 
+function codexMcpOverrides() {
+  if (process.env.CODEX_ALLOW_MCP === "1") return [];
+  let config;
+  try {
+    const home = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+    config = fs.readFileSync(path.resolve(os.tmpdir(), home, "config.toml"), "utf8");
+  } catch {
+    return [];
+  }
+
+  const header = /^[\t ]*\[[\t ]*(?:mcp_servers|"mcp_servers"|'mcp_servers')[\t ]*\.[\t ]*([A-Za-z0-9_-]+|"[^"\\\r\n]*(?:\\[^\r\n][^"\\\r\n]*)*"|'[^'\r\n]*')[\t ]*\][\t ]*(?:#[^\r\n]*)?\r?$/;
+  const stringsOrComments = /#[^\r\n]*|"""(?:\\[\s\S]|"(?!"")|[^"\\])*"{3,5}|'''(?:'(?!'')|[^'])*'{3,5}|"(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*'/;
+  const tokens = new RegExp(header.source + "|" + stringsOrComments.source, "gm");
+  const simple = [], quoted = [];
+  for (const [, key] of config.matchAll(tokens)) {
+    if (!key) continue;
+    const name = /^['"]/.test(key) ? key.slice(1, -1) : key;
+    if (/^[A-Za-z0-9_-]+$/.test(name)) simple.push("-c", "mcp_servers." + name + ".enabled=false");
+    else quoted.push(key + " = { enabled = false }");
+  }
+  // Codex splits override paths on literal dots, even inside quoted keys.
+  return quoted.length ? ["-c", "mcp_servers={ " + quoted.join(", ") + " }", ...simple] : simple;
+}
+
 // Codex CLI (`codex exec`) — non-interactive run through the user's ChatGPT
 // subscription. The final assistant message is written to a temp file via
 // --output-last-message so progress noise on stdout never leaks into the paste.
@@ -1729,7 +1753,7 @@ function rewriteWithCodex(text, instruction, ms, task) {
   if (CODEX_MODEL) args.push("--model", CODEX_MODEL);
   if (CODEX_REASONING_EFFORT)
     args.push("-c", `model_reasoning_effort="${CODEX_REASONING_EFFORT}"`);
-  if (process.env.CODEX_ALLOW_MCP !== "1") args.push("-c", "mcp_servers={}");
+  args.push(...codexMcpOverrides());
   // `--image <FILE>...` is greedy in codex's clap parser and would swallow the
   // prompt positional; the `--image=FILE` form binds exactly one value.
   for (const img of task.images) args.push(`--image=${img}`);
