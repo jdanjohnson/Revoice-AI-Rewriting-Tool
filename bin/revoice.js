@@ -30,7 +30,7 @@
  * Env vars:
  *   REWRITE_PROMPT_FILE (default ~/.revoice/prompt.txt)
  *   REWRITE_BACKEND  (default claude,codex,openai,kimi,ollama)
- *   CLAUDE_BIN, CLAUDE_MODEL, CLAUDE_TIMEOUT_MS, CLAUDE_ALLOW_MCP=1 (restore MCP and session persistence)
+ *   CLAUDE_BIN, CLAUDE_MODEL, CLAUDE_TIMEOUT_MS, CLAUDE_ALLOW_MCP=1 (allow session persistence), CLAUDE_STRICT_MCP=1
  *   CODEX_BIN, CODEX_MODEL (default gpt-6-astra), CODEX_REASONING_EFFORT (default low), CODEX_TIMEOUT_MS, CODEX_ALLOW_MCP=1
  *   OPENAI_API_URL (default https://api.openai.com/v1), OPENAI_API_KEY, OPENAI_MODEL (default gpt-6-astra), OPENAI_REASONING_EFFORT (default low)
  *   KIMI_API_URL (default https://api.moonshot.ai/v1), KIMI_API_KEY, KIMI_MODEL, KIMI_TEMPERATURE
@@ -1657,7 +1657,8 @@ function rewriteWithClaude(text, instruction, ms, task) {
   const args = ["-p", prompt];
   if (task.images.length) args.push("--allowedTools", "Read");
   if (process.env.CLAUDE_MODEL) args.push("--model", process.env.CLAUDE_MODEL);
-  if (process.env.CLAUDE_ALLOW_MCP !== "1") args.push("--strict-mcp-config", "--no-session-persistence");
+  if (process.env.CLAUDE_STRICT_MCP === "1") args.push("--strict-mcp-config");
+  if (process.env.CLAUDE_ALLOW_MCP !== "1") args.push("--no-session-persistence");
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { stdio: ["pipe", "pipe", "pipe"] });
     let out = "", err = "";

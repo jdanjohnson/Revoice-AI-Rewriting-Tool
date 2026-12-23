@@ -60,6 +60,10 @@ import fs from "node:fs";
 const argv = process.argv.slice(2);
 fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ argv }) + "\\n");
 if (process.env.FAKE_CLAUDE_MODE === "fail") { process.stderr.write("not logged in\\n"); process.exit(1); }
+if (process.env.FAKE_CLAUDE_MODE === "managed-mcp" && argv.includes("--strict-mcp-config")) {
+  process.stderr.write("strict MCP config conflicts with managed-mcp.json\\n");
+  process.exit(1);
+}
 process.stdout.write("CLAUDE-OUT");
 `, { mode: 0o755 });
 
@@ -205,23 +209,27 @@ const stripOut = (a) => a.slice(0, 8).concat(a.slice(9));
 }
 // ---- 7. claude reply ------------------------------------------------------------------
 {
-  let r = run(NOTES, ["--backend", "claude", "--reply", "--image", PNG, "--context", CTX]);
-  eq("claude reply: exit 0 + via", [r.code, r.out, r.err.trim()], [0, "CLAUDE-OUT", "context:masked\nvia:claude"]);
+  let r = run(NOTES, ["--backend", "claude", "--reply", "--image", PNG, "--context", CTX],
+    { FAKE_CLAUDE_MODE: "managed-mcp" });
+  eq("claude reply: succeeds with managed MCP by default", [r.code, r.out, r.err.trim()], [0, "CLAUDE-OUT", "context:masked\nvia:claude"]);
   eq("claude reply: -p prompt + path list + --allowedTools Read",
     claudeArgv()[0],
     ["-p", SYS + "\n\n" + brief({ notes: NOTES, ctx: CTX, img: true }) +
       "\n\nScreenshot file(s) of the conversation — read each with your Read tool before drafting:\n" + PNG,
-     "--allowedTools", "Read", "--strict-mcp-config", "--no-session-persistence"]);
+     "--allowedTools", "Read", "--no-session-persistence"]);
   r = run(NOTES, ["--backend", "claude", "--reply", "--context", CTX], { CLAUDE_ALLOW_MCP: "0" });
   eq("claude reply w/o image: no --allowedTools, no path list",
-    claudeArgv()[0], ["-p", SYS + "\n\n" + brief({ notes: NOTES, ctx: CTX }), "--strict-mcp-config", "--no-session-persistence"]);
+    claudeArgv()[0], ["-p", SYS + "\n\n" + brief({ notes: NOTES, ctx: CTX }), "--no-session-persistence"]);
   r = run(NOTES, ["--backend", "claude"]);
-  eq("claude plain rewrite: MCP and session persistence disabled",
+  eq("claude plain rewrite: session persistence disabled without strict MCP",
     claudeArgv()[0], ["-p", SYS + "\n\nDRAFT TO REWRITE (re-voice this exact draft; output only the rewritten draft):\n" +
-      MASKED_NOTES + "\n\n" + MASK_INSTRUCTION, "--strict-mcp-config", "--no-session-persistence"]);
+      MASKED_NOTES + "\n\n" + MASK_INSTRUCTION, "--no-session-persistence"]);
   r = run(NOTES, ["--backend", "claude", "--reply", "--image", PNG, "--context", CTX], { CLAUDE_ALLOW_MCP: "1" });
-  eq("CLAUDE_ALLOW_MCP=1: omit both flags without losing screenshot access",
+  eq("CLAUDE_ALLOW_MCP=1: allow session persistence without losing screenshot access",
     [r.code, r.out, claudeArgv()[0].slice(2)], [0, "CLAUDE-OUT", ["--allowedTools", "Read"]]);
+  r = run(NOTES, ["--backend", "claude"], { CLAUDE_STRICT_MCP: "1" });
+  eq("CLAUDE_STRICT_MCP=1: explicitly opt in without enabling session persistence",
+    [r.code, r.out, claudeArgv()[0].slice(2)], [0, "CLAUDE-OUT", ["--strict-mcp-config", "--no-session-persistence"]]);
 }
 // ---- 8. kimi reply (OpenAI vision parts) ------------------------------------------------
 {
@@ -288,7 +296,7 @@ const stripOut = (a) => a.slice(0, 8).concat(a.slice(9));
   eq("auto chain reply: claude failed, codex answered", [r.code, r.out, r.err.trim()], [0, "CODEX-OUT", "context:masked\nvia:codex"]);
   eq("auto chain reply: codex call still carries --image", codexArgv()[0].slice(-2, -1), [`--image=${PNG}`]);
   eq("auto chain reply: claude was tried first with the image", claudeArgv()[0].slice(2),
-    ["--allowedTools", "Read", "--strict-mcp-config", "--no-session-persistence"]);
+    ["--allowedTools", "Read", "--no-session-persistence"]);
   r = run(NOTES, ["--backend", "codex", "--reply", "--image", PNG], { FAKE_CODEX_MODE: "fail" });
   eq("explicit codex reply failure: exit 1, nothing else contacted", [r.code, r.out, calls()], [1, "", [1, 0, 0, 0]]);
   eq("explicit codex reply failure: error surfaced", r.err.includes("codex exited 1: ERROR: boom"), true, r.err);
