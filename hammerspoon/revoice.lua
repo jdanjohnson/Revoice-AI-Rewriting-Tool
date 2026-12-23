@@ -243,8 +243,11 @@ end
 local function hudPop()
   if not hud.wv then return end
   if hud.timer then hud.timer:stop(); hud.timer = nil end
-  hud.wv:evaluateJavaScript("pop()")
-  hs.timer.doAfter(0.45, hudStop)
+  local wv = hud.wv
+  wv:evaluateJavaScript("pop()")
+  hs.timer.doAfter(0.45, function()
+    if hud.wv == wv then hudStop() end
+  end)
 end
 ------------------------------------------------------------------------------
 
@@ -259,8 +262,12 @@ end
 local function getSelection()
   local old = hs.pasteboard.getContents()
   hs.pasteboard.clearContents()
+  local count = hs.pasteboard.changeCount()
   hs.eventtap.keyStroke({ "cmd" }, "c")
-  hs.timer.usleep(250000)
+  for _ = 1, 25 do
+    if hs.pasteboard.changeCount() ~= count then break end
+    hs.timer.usleep(10000)
+  end
   local sel = hs.pasteboard.getContents()
   return sel, old
 end
@@ -545,20 +552,18 @@ doRewrite = function(sel, oldClipboard, instruction, style, targetWindow, extra)
           usedSources[#usedSources + 1] = source
         end
       end
-      hs.timer.doAfter(0.4, function()
-        previewShow(result, {
-          flags = flags,
-          usedSources = usedSources,
-          sel = sel,
-          oldClipboard = oldClipboard,
-          instruction = instruction,
-          style = style,
-          via = via,
-          codexTimedOut = collectedErr:match("fallback:codex%-timeout[\r\n]") ~= nil,
-          targetWindow = targetWindow,
-          extra = extra,
-        })
-      end)
+      previewShow(result, {
+        flags = flags,
+        usedSources = usedSources,
+        sel = sel,
+        oldClipboard = oldClipboard,
+        instruction = instruction,
+        style = style,
+        via = via,
+        codexTimedOut = collectedErr:match("fallback:codex%-timeout[\r\n]") ~= nil,
+        targetWindow = targetWindow,
+        extra = extra,
+      })
       if menubarRefresh then menubarRefresh() end
     else
       hudStop()

@@ -30,14 +30,15 @@
  * Env vars:
  *   REWRITE_PROMPT_FILE (default ~/.revoice/prompt.txt)
  *   REWRITE_BACKEND  (default claude,codex,openai,kimi,ollama)
- *   CLAUDE_BIN, CLAUDE_MODEL, CLAUDE_TIMEOUT_MS
- *   CODEX_BIN, CODEX_MODEL (default gpt-6-astra), CODEX_REASONING_EFFORT (default low), CODEX_TIMEOUT_MS
+ *   CLAUDE_BIN, CLAUDE_MODEL, CLAUDE_TIMEOUT_MS, CLAUDE_ALLOW_MCP=1 (allow session persistence), CLAUDE_STRICT_MCP=1
+ *   CODEX_BIN, CODEX_MODEL (default gpt-6-astra), CODEX_REASONING_EFFORT (default low), CODEX_TIMEOUT_MS, CODEX_ALLOW_MCP=1
  *   OPENAI_API_URL (default https://api.openai.com/v1), OPENAI_API_KEY, OPENAI_MODEL (default gpt-6-astra), OPENAI_REASONING_EFFORT (default low)
  *   KIMI_API_URL (default https://api.moonshot.ai/v1), KIMI_API_KEY, KIMI_MODEL, KIMI_TEMPERATURE
  *   OLLAMA_URL       (default http://127.0.0.1:11434)
  *   OLLAMA_MODEL     (default llama3.2:3b)
  *   OLLAMA_PROMPT    compact (default: short rewrite-only prompt small models can follow) | full
  *   REWRITE_TIMEOUT_MS (default 25000)
+ *   REVOICE_TIMING=1 (log stage durations to stderr)
  */
 
 import { execFile, spawn, spawnSync } from "node:child_process";
@@ -46,6 +47,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+const startedAt = performance.now();
 const CONFIG_DIR = path.join(os.homedir(), ".revoice");
 
 // Load ~/.revoice/env (KEY=VALUE lines) so settings like KIMI_API_KEY
@@ -1265,6 +1267,20 @@ async function gatherContext({ mode, text, context, windowTitle, app, hasImage =
   }
   if (ZO_TOKEN) {
     remoteLabels.push("contacts");
+    const lookupContact = async (candidate) => {
+      try {
+        const body = await zoCall("read_file", {
+          target_file: `/home/workspace/Records/Contacts/${candidate.slug}.md`,
+        });
+        return body.trim()
+          ? { source: "contacts", block: { source: "contacts", title: `Contact: ${candidate.name}`, body: body.slice(0, 1500) } }
+          : { source: "contacts" };
+      } catch (error) {
+        if (!/not found|does not exist|no such file/i.test(error.message || "")) warn("contacts", error);
+        return { source: "contacts", failed: true };
+      }
+    };
+    const knownJobs = mode === "reply" ? candidates.map(lookupContact) : [];
     remoteJobs.push(
       (async () => {
         const goldfishResult = goldfishJob ? await goldfishJob.catch(() => null) : null;
@@ -1276,19 +1292,10 @@ async function gatherContext({ mode, text, context, windowTitle, app, hasImage =
           seenCandidates.add(candidate.slug);
           contactCandidates.push(candidate);
         }
-        return Promise.all(contactCandidates.map(async (candidate) => {
-          try {
-            const body = await zoCall("read_file", {
-              target_file: `/home/workspace/Records/Contacts/${candidate.slug}.md`,
-            });
-            return body.trim()
-              ? { source: "contacts", block: { source: "contacts", title: `Contact: ${candidate.name}`, body: body.slice(0, 1500) } }
-              : { source: "contacts" };
-          } catch (error) {
-            if (!/not found|does not exist|no such file/i.test(error.message || "")) warn("contacts", error);
-            return { source: "contacts", failed: true };
-          }
-        }));
+        return Promise.all([
+          ...knownJobs,
+          ...contactCandidates.slice(knownJobs.length).map(lookupContact),
+        ]);
       })()
     );
   }
@@ -1650,6 +1657,8 @@ function rewriteWithClaude(text, instruction, ms, task) {
   const args = ["-p", prompt];
   if (task.images.length) args.push("--allowedTools", "Read");
   if (process.env.CLAUDE_MODEL) args.push("--model", process.env.CLAUDE_MODEL);
+  if (process.env.CLAUDE_STRICT_MCP === "1") args.push("--strict-mcp-config");
+  if (process.env.CLAUDE_ALLOW_MCP !== "1") args.push("--no-session-persistence");
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { stdio: ["pipe", "pipe", "pipe"] });
     let out = "", err = "";
@@ -1698,6 +1707,30 @@ function findCodex() {
   return null;
 }
 
+function codexMcpOverrides() {
+  if (process.env.CODEX_ALLOW_MCP === "1") return [];
+  let config;
+  try {
+    const home = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+    config = fs.readFileSync(path.resolve(os.tmpdir(), home, "config.toml"), "utf8");
+  } catch {
+    return [];
+  }
+
+  const header = /^[\t ]*\[[\t ]*(?:mcp_servers|"mcp_servers"|'mcp_servers')[\t ]*\.[\t ]*([A-Za-z0-9_-]+|"[^"\\\r\n]*(?:\\[^\r\n][^"\\\r\n]*)*"|'[^'\r\n]*')[\t ]*\][\t ]*(?:#[^\r\n]*)?\r?$/;
+  const stringsOrComments = /#[^\r\n]*|"""(?:\\[\s\S]|"(?!"")|[^"\\])*"{3,5}|'''(?:'(?!'')|[^'])*'{3,5}|"(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*'/;
+  const tokens = new RegExp(header.source + "|" + stringsOrComments.source, "gm");
+  const simple = [], quoted = [];
+  for (const [, key] of config.matchAll(tokens)) {
+    if (!key) continue;
+    const name = /^['"]/.test(key) ? key.slice(1, -1) : key;
+    if (/^[A-Za-z0-9_-]+$/.test(name)) simple.push("-c", "mcp_servers." + name + ".enabled=false");
+    else quoted.push(key + " = { enabled = false }");
+  }
+  // Codex splits override paths on literal dots, even inside quoted keys.
+  return quoted.length ? ["-c", "mcp_servers={ " + quoted.join(", ") + " }", ...simple] : simple;
+}
+
 // Codex CLI (`codex exec`) — non-interactive run through the user's ChatGPT
 // subscription. The final assistant message is written to a temp file via
 // --output-last-message so progress noise on stdout never leaks into the paste.
@@ -1720,6 +1753,7 @@ function rewriteWithCodex(text, instruction, ms, task) {
   if (CODEX_MODEL) args.push("--model", CODEX_MODEL);
   if (CODEX_REASONING_EFFORT)
     args.push("-c", `model_reasoning_effort="${CODEX_REASONING_EFFORT}"`);
+  args.push(...codexMcpOverrides());
   // `--image <FILE>...` is greedy in codex's clap parser and would swallow the
   // prompt positional; the `--image=FILE` form binds exactly one value.
   for (const img of task.images) args.push(`--image=${img}`);
@@ -1803,28 +1837,10 @@ async function rewriteWithChatCompletions(p, text, instruction, onChunk, task, s
     // OpenAI-compatible SSE stream: `data: {json}` lines, ends with [DONE]
     let full = "", buf = "", done = false;
     const decoder = new TextDecoder();
-    for await (const chunk of res.body) {
-      if (signal?.aborted) break;
-      buf += decoder.decode(chunk, { stream: true });
-      const lines = buf.split("\n");
-      buf = lines.pop();
-      for (const line of lines) {
-        const m = line.match(/^data:\s*(.*)$/);
-        if (!m) continue;
-        if (m[1] === "[DONE]") { done = true; continue; }
-        try {
-          const delta = JSON.parse(m[1])?.choices?.[0]?.delta?.content;
-          if (delta) {
-            full += delta;
-            onChunk(delta);
-          }
-        } catch {}
-      }
-    }
-    // flush a trailing line the provider didn't newline-terminate
-    const m = buf.match(/^data:\s*(.*)$/);
-    if (m && m[1] === "[DONE]") done = true;
-    else if (m) {
+    const acceptLine = (line) => {
+      const m = line.match(/^data:\s*(.*)$/);
+      if (!m) return;
+      if (m[1] === "[DONE]") { done = true; return; }
       try {
         const delta = JSON.parse(m[1])?.choices?.[0]?.delta?.content;
         if (delta) {
@@ -1832,6 +1848,29 @@ async function rewriteWithChatCompletions(p, text, instruction, onChunk, task, s
           onChunk(delta);
         }
       } catch {}
+    };
+    const reader = res.body.getReader();
+    try {
+      while (!done && !signal?.aborted) {
+        const { value, done: eof } = await reader.read();
+        if (signal?.aborted) break;
+        if (eof) {
+          acceptLine(buf + decoder.decode());
+          break;
+        }
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop();
+        for (const line of lines) {
+          acceptLine(line);
+          if (done) {
+            reader.cancel().catch(() => {});
+            break;
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
     }
     if (!done) throw new Error(`${p.name} stream ended before [DONE]`);
     const out = full.trim();
@@ -1868,11 +1907,12 @@ function parseArgs(argv) {
     backend: null, instruction: "", style: "", stream: false, logHistory: false,
     reply: false, prompt: false, ask: false, context: "", images: [],
     app: "", windowTitle: "", remember: null, syncContext: false,
-    contextStatus: false, doctor: false,
+    contextStatus: false, doctor: false, timing: process.env.REVOICE_TIMING === "1",
   };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--stream") args.stream = true;
+    else if (a === "--timing") args.timing = true;
     else if (a === "--log-history") args.logHistory = true;
     else if (a === "--reply") args.reply = true;
     else if (a === "--prompt") args.prompt = true;
@@ -1981,7 +2021,7 @@ function parseArgs(argv) {
     }
     else if (a === "--help" || a === "-h") {
       console.log(
-        "Usage: echo TEXT | revoice [--backend auto|claude|codex|openai|kimi|ollama|CHAIN] [--instruction TEXT] [--style founder|casual|professional|concise|NAME] [--stream] [--log-history] [--history] [--mark-last accepted|rejected] [--skills] [--doctor] [--update]\n" +
+        "Usage: echo TEXT | revoice [--backend auto|claude|codex|openai|kimi|ollama|CHAIN] [--instruction TEXT] [--style founder|casual|professional|concise|NAME] [--stream] [--timing] [--log-history] [--history] [--mark-last accepted|rejected] [--skills] [--doctor] [--update]\n" +
         "       echo NOTES | revoice --reply [--context TEXT] [--image FILE]... [--app NAME] [--window-title TEXT]\n" +
         "       echo TEXT | revoice --prompt | --ask\n" +
         "       revoice --remember TEXT | --sync-context | --context-status"
@@ -2123,6 +2163,7 @@ async function main() {
     console.error("revoice: no input text on stdin");
     process.exit(1);
   }
+  const contextStartedAt = performance.now();
   const gathered = await gatherContext({
     mode,
     text,
@@ -2131,6 +2172,12 @@ async function main() {
     app: task.app,
     hasImage: task.images.length > 0,
   });
+  const contextMs = performance.now() - contextStartedAt;
+  let lastBackend = "none", backendMs = 0;
+  const emitTiming = () => {
+    if (!args.timing) return;
+    console.error(`revoice: timing total=${Math.round(performance.now() - startedAt)}ms context=${Math.round(contextMs)}ms backend=${lastBackend}:${Math.round(backendMs)}ms`);
+  };
   task.contextBlocks = gathered.blocks;
   for (const block of task.contextBlocks)
     console.error(`context:${block.source === "availability" ? "calendar" : block.source}`);
@@ -2229,7 +2276,10 @@ async function main() {
     }
     const rest = pendingPh + (rawOut.length > streamedChars ? rawOut.slice(streamedChars) : "");
     pendingPh = "";
-    process.stdout.write(unmaskOutput(rest), () => process.exit(0));
+    process.stdout.write(unmaskOutput(rest), () => {
+      emitTiming();
+      process.exit(0);
+    });
   };
   const remaining = (min) => Math.max(deadline - Date.now(), min);
   const cliBudget = (ms) => Math.min(remaining(10000), ms ?? Infinity);
@@ -2266,22 +2316,28 @@ async function main() {
     if (backend === "ollama" && errors.length)
       console.error(`revoice: ${errors.join("; ")} — falling back to local Ollama (${OLLAMA_MODEL})`);
     resetStream();
+    lastBackend = backend;
+    const backendStartedAt = performance.now();
     try {
       const result = await runners[backend]();
+      backendMs = performance.now() - backendStartedAt;
       if (codexTimedOut) console.error("fallback:codex-timeout");
       emit(result, backend);
       return;
     } catch (e) {
+      backendMs = performance.now() - backendStartedAt;
       if (backend === "codex" && e.code === "CODEX_TIMEOUT") codexTimedOut = true;
       errors.push(`${backend}: ${e.message}`);
       // once partial output has been streamed, falling back would corrupt stdout
       if (explicit || streamedChars > 0) {
         console.error(errors.join("; "));
+        emitTiming();
         process.exit(1);
       }
     }
   }
   console.error("revoice failed — " + (errors.join("; ") || "no backend available"));
+  emitTiming();
   process.exit(1);
 }
 

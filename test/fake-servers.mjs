@@ -93,6 +93,12 @@ createServer((req, res) => {
       // ${T}/openai.truncate: orderly close after the first delta, no [DONE]
       if (fs.existsSync(`${T}/openai.truncate`)) return res.end();
       res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: content.slice(splitAt) } }] })}\n\n`);
+      if (fs.existsSync(`${T}/openai.delayed-eof`)) {
+        res.write('data: [DONE]\n\ndata: {"choices":[{"delta":{"content":"after DONE"}}]}\n\n');
+        const timer = setTimeout(() => res.end(), 4000);
+        res.once("close", () => clearTimeout(timer));
+        return;
+      }
       res.end("data: [DONE]\n\n");
     } else {
       res.setHeader("Content-Type", "application/json");
@@ -153,6 +159,7 @@ createServer((req, res) => {
       const file = args.target_file || "";
       if (file.endsWith("/Records/Context/you.md")) text = "YOU CARD\nTimezone: America/New_York\n";
       else if (file.endsWith("/Records/Contacts/alex-example.md")) text = "ALEX DOSSIER\nContact from example.com.\n";
+      else if (file.endsWith("/Records/Contacts/casey-example.md")) text = "CASEY DOSSIER\n";
       else { text = "file not found"; isError = true; }
     } else if (tool === "use_app_google_calendar" &&
       args.tool_name === "google_calendar-query-free-busy-calendars") {

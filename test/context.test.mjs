@@ -58,6 +58,19 @@ process.stdin.on("data", (chunk) => {
           ? ["Goldfish harbor audit has gold@memory.test", "Goldfish second snippet.", "Goldfish third snippet must not appear."]
           : ["WRONG GOLDFISH TOOL"];
         result = { content: texts.map((text) => ({ type: "text", text })) };
+      } else if (process.env.GOLDFISH_CONTACT_LOG) {
+        const started = Date.now();
+        const timer = setInterval(() => {
+          const log = process.env.GOLDFISH_CONTACT_LOG;
+          const knownStarted = fs.existsSync(log) && fs.readFileSync(log, "utf8").includes("/alex-example.md");
+          if (!knownStarted && Date.now() - started < 2000) return;
+          clearInterval(timer);
+          const text = "Alex Example and Casey Example appeared in recent screen activity. " +
+            (knownStarted ? "Known lookup already started." : "Known lookup had not started.");
+          const result = { content: [{ type: "text", text }] };
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }) + "\\n");
+        }, 10);
+        continue;
       } else result = { content: [{ type: "text", text: "Alex Example appeared in recent screen activity." }] };
     } else {
       continue;
@@ -287,7 +300,7 @@ const emptyHome = (includeLocal = false) => {
     prompt().includes("MY REAL AVAILABILITY") && prompt().includes("Mon Oct 26,"), prompt());
 }
 
-// Goldfish activity is queried before contacts, so on-screen names can resolve to contact cards.
+// Goldfish activity can supply names that aren't present in the draft or window title.
 {
   emptyHome();
   const result = run("", ["--backend", "codex", "--reply", "--image", FAKE_IMAGE],
@@ -296,6 +309,22 @@ const emptyHome = (includeLocal = false) => {
   check("Goldfish response becomes masked context",
     prompt().includes("[[PERSON_1]] appeared in recent screen activity.") && !prompt().includes("Alex Example"), prompt());
   check("Goldfish name triggers contact lookup", prompt().includes("ALEX DOSSIER"), prompt());
+}
+
+{
+  emptyHome();
+  const zoLog = path.join(T, "zo.log");
+  const result = run("I can send it today.", ["--reply", "--window-title", "Alex Example"],
+    { GOLDFISH_MCP: FAKE_GOLDFISH, GOLDFISH_CONTACT_LOG: zoLog, REVOICE_CALENDARS: "" });
+  eq("reply with parallel contact lookup succeeds", [result.code, result.out], [0, "FAKE-OUTPUT"]);
+  check("known contact lookup reaches Zo before Goldfish returns",
+    prompt().includes("Known lookup already started."), prompt());
+  const targets = lines(zoLog).map(JSON.parse).map((call) => call.arguments?.target_file)
+    .filter((file) => file?.includes("/Contacts/")).map((file) => path.basename(file));
+  eq("Goldfish contact lookups are additive and deduplicated", targets, ["alex-example.md", "casey-example.md"]);
+  check("known contact remains ahead of newly discovered Goldfish contact",
+    prompt().includes("ALEX DOSSIER") && prompt().includes("CASEY DOSSIER") &&
+      prompt().indexOf("ALEX DOSSIER") < prompt().indexOf("CASEY DOSSIER"), prompt());
 }
 
 // An early Goldfish exit is a warning, not a failed draft.

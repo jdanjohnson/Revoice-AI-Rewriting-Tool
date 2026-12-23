@@ -40,6 +40,7 @@ function run(input, args, env = {}, opts = {}) {
   if (opts.status === undefined) fs.rmSync(path.join(T, "openai.status"), { force: true }); else fs.writeFileSync(path.join(T, "openai.status"), String(opts.status));
   if (opts.delay === undefined) fs.rmSync(path.join(T, "openai.delay"), { force: true }); else fs.writeFileSync(path.join(T, "openai.delay"), String(opts.delay));
   if (opts.truncate) fs.writeFileSync(path.join(T, "openai.truncate"), "1"); else fs.rmSync(path.join(T, "openai.truncate"), { force: true });
+  if (opts.delayedEof) fs.writeFileSync(path.join(T, "openai.delayed-eof"), "1"); else fs.rmSync(path.join(T, "openai.delayed-eof"), { force: true });
   fs.rmSync(path.join(T, "openai-aborted.log"), { force: true });
   if (opts.ollamaDelay === undefined) fs.rmSync(path.join(T, "ollama.delay"), { force: true }); else fs.writeFileSync(path.join(T, "ollama.delay"), String(opts.ollamaDelay));
   const e = { ...base, ...env };
@@ -67,6 +68,21 @@ try {
   eq("openai: body = gpt-6-astra, reasoning_effort low, no stream, no temperature", [body().model, body().reasoning_effort, "stream" in body(), "temperature" in body(), Object.keys(body()).sort()], ["gpt-6-astra", "low", false, false, ["messages", "model", "reasoning_effort"]]);
   eq("openai: system = full voice prompt (guide + skills), user = plain draft", [body().messages.map((m) => m.role), body().messages[0].content.startsWith("FULL VOICE GUIDE: write like the author."), body().messages[0].content.includes("Never say delve."), body().messages[1].content], [["system", "user"], true, true, DRAFT]);
 
+  const timingPattern = /^revoice: timing total=(\d+)ms context=(\d+)ms backend=openai:(\d+)ms$/;
+  for (const [label, args, env] of [
+    ["REVOICE_TIMING=1", [], { REVOICE_TIMING: "1" }],
+    ["--timing", ["--timing"], {}],
+  ]) {
+    r = run(DRAFT, ["--backend", "openai", ...args], env);
+    const stderr = r.err.split("\n");
+    const [, total, context, backend] = stderr[1]?.match(timingPattern) || [];
+    eq(`${label}: exactly one content-free stage line and unchanged stdout`,
+      [r.code, r.out, stderr.length, stderr[0], +total >= +context + +backend - 1],
+      [0, "OPENAI: " + DRAFT.slice(0, 40), 2, "via:openai", true]);
+  }
+  r = run(DRAFT, ["--backend", "openai"], { REVOICE_TIMING: "0" });
+  eq("REVOICE_TIMING=0: no timing line", [r.code, r.err], [0, "via:openai"]);
+
   // ---- config knobs ----
   r = run(DRAFT, ["--backend", "openai"], { OPENAI_MODEL: "gpt-6-mini", OPENAI_REASONING_EFFORT: "HIGH" });
   eq("OPENAI_MODEL + OPENAI_REASONING_EFFORT (case-insensitive) honoured", [r.code, body().model, body().reasoning_effort, r.err], [0, "gpt-6-mini", "high", "via:openai"]);
@@ -87,6 +103,10 @@ try {
   // ---- streaming ----
   r = run(DRAFT, ["--backend", "openai", "--stream"], {}, { reply: "Can you send the Q3 SOW over today? Thanks." });
   eq("--stream: stream:true in body, deltas concatenated on stdout, via:openai", [r.code, body().stream, r.out, r.err], [0, true, "Can you send the Q3 SOW over today? Thanks.", "via:openai"]);
+  const streamStart = Date.now();
+  r = run(DRAFT, ["--backend", "openai", "--stream"], {}, { reply: "Final result.", delayedEof: true });
+  eq("--stream: stops at [DONE], ignores later data, and does not wait for delayed EOF",
+    [r.code, r.out, r.err, Date.now() - streamStart < 3000], [0, "Final result.", "via:openai", true]);
   r = run(DRAFT, ["--backend", "openai"], {}, { reply: "  Trimmed.  \n" });
   eq("non-stream: output trimmed", r.out, "Trimmed.");
 
@@ -109,6 +129,10 @@ try {
   // ---- error paths ----
   r = run(DRAFT, ["--backend", "openai"], { OPENAI_API_KEY: undefined });
   eq("explicit openai without key: exit 1, exact error, no request", [r.code, r.out, r.err, calls().length], [1, "", "openai: OPENAI_API_KEY not set", 0]);
+  r = run(DRAFT, ["--backend", "openai", "--timing"], { OPENAI_API_KEY: undefined });
+  eq("timing: still reports a failed backend attempt without changing the exit or error",
+    [r.code, r.out, r.err.split("\n").length, r.err.split("\n")[0], timingPattern.test(r.err.split("\n")[1])],
+    [1, "", 2, "openai: OPENAI_API_KEY not set", true]);
   r = run(DRAFT, ["--backend", "openai"], {}, { status: 401 });
   eq("HTTP 401: exit 1, error carries status + body", [r.code, r.out, r.err], [1, "", 'openai: OpenAI API 401: {"error":{"message":"fake failure 401","type":"invalid_request_error"}}']);
   r = run(DRAFT, ["--backend", "openai"], { OPENAI_API_URL: "http://127.0.0.1:1/v1" });

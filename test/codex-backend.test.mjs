@@ -154,6 +154,52 @@ const fellBack = (r) => /^revoice: .* — falling back to local Ollama \(llama3\
   eq("codex: no other backend contacted", [claudeCalls(), ollamaCalls(), kimiCalls()], [0, 0, 0]);
 }
 
+// Override configured MCP servers individually, not the entire table with an empty map.
+{
+  const runCodex = (env = {}) => {
+    const { code, out } = run(DRAFT, ["--backend", "codex"], env);
+    return [code, out, codexArgv().filter((arg) => arg.startsWith("mcp_servers"))];
+  };
+  const codexHome = path.join(HOME, ".codex");
+  fs.mkdirSync(codexHome);
+  const config = path.join(codexHome, "config.toml");
+  fs.writeFileSync(config, [
+    "developer_instructions = \"\"\"",
+    "[mcp_servers.not-a-table]",
+    "\"\"\"",
+    "# [mcp_servers.commented-out]",
+    "[mcp_servers.bare-name]",
+    'command = "fixture"',
+    '[ mcp_servers . "quoted_name" ] # trailing comment',
+    'url = "https://example.test"',
+    "[mcp_servers.'literal-name']",
+    'command = "fixture"',
+    '[mcp_servers."with.dot"]',
+    'command = "fixture"',
+    "[mcp_servers.bare-name.env]",
+    'KEY = "value"',
+  ].join("\r\n"));
+  eq("codex: default home disables bare and quoted MCP tables without matching strings or subtables",
+    runCodex(), [0, "CODEX: " + DRAFT, [
+      'mcp_servers={ "with.dot" = { enabled = false } }',
+      "mcp_servers.bare-name.enabled=false",
+      "mcp_servers.quoted_name.enabled=false",
+      "mcp_servers.literal-name.enabled=false",
+    ]]);
+  eq("CODEX_ALLOW_MCP=1: keep all configured servers unchanged", runCodex({ CODEX_ALLOW_MCP: "1" }),
+    [0, "CODEX: " + DRAFT, []]);
+  const customHome = path.join(T, "custom-codex");
+  fs.mkdirSync(customHome);
+  const customConfig = path.join(customHome, "config.toml");
+  fs.writeFileSync(customConfig, '[mcp_servers.custom]\ncommand = "fixture"\n');
+  eq("CODEX_HOME: use the custom config rather than ~/.codex", runCodex({ CODEX_HOME: customHome }),
+    [0, "CODEX: " + DRAFT, ["mcp_servers.custom.enabled=false"]]);
+  fs.writeFileSync(customConfig, '[features]\nfoo = true\n');
+  eq("codex: an existing config without MCP servers adds no overrides", runCodex({ CODEX_HOME: customHome }),
+    [0, "CODEX: " + DRAFT, []]);
+  fs.rmSync(config);
+}
+
 // 2. prompt parity with claude (same composition incl. instruction)
 {
   const r1 = run(DRAFT, ["--backend", "codex", "-i", "shorter"], { FAKE_CODEX_MODE: "ok" });
