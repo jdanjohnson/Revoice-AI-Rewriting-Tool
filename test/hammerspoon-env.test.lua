@@ -21,6 +21,11 @@ local function eq(name, a, b)
 end
 
 local S = { hotkeys = {}, tasks = {}, execCalls = {}, shellPath = "/Users/j/.nvm/versions/node/v22/bin:/usr/bin:/bin\n" }
+S.clipCount, S.copyAfterUs, S.waitedUs = 0, 0, 0
+local function copySelection()
+  S.clipboard = "some selected text"
+  S.clipCount = S.clipCount + 1
+end
 local wv = setmetatable({}, { __index = function() return function(self) return self end end })
 hs = {
   fs = { attributes = function(p) if p == "/usr/bin/node" then return { mode = "file" } end return nil end,
@@ -38,17 +43,21 @@ hs = {
   canvas = { windowLevels = { overlay = 1 }, new = function() return { minimumTextSize = function() return { h = 40 } end, delete = function() end } end },
   styledtext = { new = function() return {} end },
   timer = { doEvery = function() return { stop = function() end } end, doAfter = function(_, fn) S.deferred = S.deferred or {}; S.deferred[#S.deferred + 1] = fn; return { stop = function() end } end,
-    usleep = function() end, secondsSinceEpoch = function() return os.time() end },
+    usleep = function(us)
+      S.waitedUs = S.waitedUs + us
+      if S.waitedUs == S.copyAfterUs then copySelection() end
+    end, secondsSinceEpoch = function() return os.time() end },
   pasteboard = { getContents = function() return S.clipboard end, setContents = function(c) S.clipboard = c end,
-    clearContents = function() S.clipboard = nil end, changeCount = function() return 1 end },
-  eventtap = { keyStroke = function(_, key) if key == "c" then S.clipboard = "some selected text" end end,
+    clearContents = function() S.clipboard = nil; S.clipCount = S.clipCount + 1 end,
+    changeCount = function() return S.clipCount end },
+  eventtap = { keyStroke = function(_, key) if key == "c" and S.copyAfterUs == 0 then copySelection() end end,
     new = function() return { start = function() end, stop = function() end } end, event = { types = { keyDown = 10 } } },
   keycodes = { map = setmetatable({}, { __index = function(_, k) return k end }) },
   hotkey = { bind = function(_, key, fn) S.hotkeys[key] = fn end,
     modal = { new = function() local m = { keys = {} }; S.modal = m
       m.bind = function(_, _, key, fn) m.keys[key] = fn end; m.enter = function() end; m.exit = function() end; return m end } },
   dialog = { textPrompt = function() return "Draft reply", "" end },
-  alert = { show = function() end },
+  alert = { show = function(message) S.alert = message end },
   task = { new = function(bin, done, stream, args)
     if type(stream) == "table" then args, stream = stream, nil end -- hs.task.new(bin, cb, args) form
     local t = { bin = bin, args = args, done = done, stream = stream, order = {} }
@@ -66,6 +75,7 @@ dofile(MODULE)
 S.clipboard = "OLD"
 S.hotkeys["z"]()
 eq("Z: one task launched", #S.tasks, 1)
+eq("Z: synchronous copy does not sleep", S.waitedUs, 0)
 local t = S.tasks[1]
 eq("Z: task env present", t.env ~= nil, true)
 eq("Z: PATH = login shell PATH + homebrew/local/.local/bin", t.env and t.env.PATH,
@@ -88,7 +98,8 @@ eq("1: PATH still resolved only once (cached)", pathCalls, 1)
 -- 3. --mark-last task (rejection learning) also gets the env
 S.tasks = {}
 S.deferred = {}
-t.done(0, "rewritten text", "via:codex\n") -- completes → preview shown after doAfter
+t.done(0, "rewritten text", "via:codex\n")
+eq("preview: Return is bound before any deferred timer runs", type(S.modal and S.modal.keys["return"]), "function")
 for _, fn in ipairs(S.deferred) do fn() end
 S.modal.keys["escape"]()                    -- reject → markLast("rejected")
 local marked = nil
@@ -113,6 +124,18 @@ S.shellPath = "/opt/homebrew/bin:/usr/local/bin:" .. HOME .. "/.local/bin:/usr/b
 dofile(MODULE)
 S.hotkeys["z"]()
 eq("dedupe: fallback dirs not appended twice", S.tasks[1].env.PATH, "/opt/homebrew/bin:/usr/local/bin:" .. HOME .. "/.local/bin:/usr/bin")
+
+S.tasks = {}; S.copyAfterUs = 20000; S.waitedUs = 0
+S.hotkeys["z"]()
+eq("copy: stops polling when changeCount advances", S.waitedUs, 20000)
+eq("copy: selected text reaches the CLI", S.tasks[1] and S.tasks[1].input, "some selected text")
+
+S.tasks = {}; S.copyAfterUs = nil; S.waitedUs = 0; S.clipboard = "PREVIOUS"
+S.hotkeys["z"]()
+eq("copy: unchanged pasteboard waits at most 250ms", S.waitedUs, 250000)
+eq("copy: no task when clipboard remains empty", #S.tasks, 0)
+eq("copy: empty selection restores previous clipboard", S.clipboard, "PREVIOUS")
+eq("copy: empty selection reports the original alert", S.alert, "revoice: no text selected")
 
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

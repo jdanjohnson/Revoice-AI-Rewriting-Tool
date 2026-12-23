@@ -147,11 +147,15 @@ const fellBack = (r) => /^revoice: .* — falling back to local Ollama \(llama3\
   eq("codex: argv (fixed flags, default model + low effort, prompt last)",
     a.slice(0, 8).concat(a.slice(9)),
     ["exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only", "--color", "never", "--output-last-message",
-     "--model", "gpt-6-astra", "-c", 'model_reasoning_effort="low"', expectedPrompt]);
+     "--model", "gpt-6-astra", "-c", 'model_reasoning_effort="low"', "-c", "mcp_servers={}", expectedPrompt]);
   check("codex: -o path is in tmpdir and cleaned up", a[8].startsWith(path.join(os.tmpdir(), "revoice-codex-")) && !fs.existsSync(a[8]), a[8]);
   eq("codex: stdin closed (0 bytes read by codex)", calls[0].stdinBytes, 0);
   eq("codex: cwd is tmpdir (not user's git repo)", calls[0].cwd, os.tmpdir());
   eq("codex: no other backend contacted", [claudeCalls(), ollamaCalls(), kimiCalls()], [0, 0, 0]);
+  const allowed = run(DRAFT, ["--backend", "codex"], { CODEX_ALLOW_MCP: "1" });
+  eq("CODEX_ALLOW_MCP=1: omit only the MCP config override",
+    [allowed.code, allowed.out, codexArgv().slice(9)],
+    [0, "CODEX: " + DRAFT, ["--model", "gpt-6-astra", "-c", 'model_reasoning_effort="low"', expectedPrompt]]);
 }
 
 // 2. prompt parity with claude (same composition incl. instruction)
